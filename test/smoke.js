@@ -2,7 +2,7 @@
 // Smoke test: starts the server with a dry-run key sender and no tunnel, then checks routes and access rules.
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { createServer } = require('../src/server');
+const { createServer, listen } = require('../src/server');
 const { KeySender, keyFor } = require('../src/keys');
 
 function req(port, path, { method = 'GET', headers = {} } = {}) {
@@ -95,6 +95,51 @@ function req(port, path, { method = 'GET', headers = {} } = {}) {
   assert.equal(r.status, 404);
   ok('unknown action 404');
 
+  await new Promise((res) => setTimeout(res, 90));
+  const before = pressed.length;
+  r = await req(port, '/api/press/next', { method: 'POST', headers: { host: 'localhost', origin: 'https://evil.example', 'x-slide-clicker': 'dashboard' } });
+  assert.equal(r.status, 403);
+  r = await req(port, '/api/press/next', { method: 'POST', headers: { host: 'localhost' } });
+  assert.equal(r.status, 403);
+  r = await req(port, '/api/press/next', { method: 'POST', headers: { host: 'localhost', 'sec-fetch-site': 'cross-site', 'x-slide-clicker': 'dashboard' } });
+  assert.equal(r.status, 403);
+  assert.equal(pressed.length, before);
+  r = await req(port, '/api/press/next', { method: 'POST', headers: { host: 'localhost:' + port, origin: 'http://localhost:' + port, 'sec-fetch-site': 'same-origin', 'x-slide-clicker': 'dashboard' } });
+  assert.equal(r.status, 200); assert.equal(pressed.length, before + 1);
+  ok('dashboard press blocked from other websites (CSRF)');
+
+  // Port fallback must report the port it really got, not the busy one it tried first.
+  const other = createServer({ ...ctx }).server;
+  const got = await listen(other, port, { host: '127.0.0.1' });
+  assert.notEqual(got, port);
+  assert.equal(got, other.address().port);
+  other.close();
+  ok('busy port: falls back and reports the real port');
+
   server.close();
+
+  // Windows key path, with a fake PowerShell (the real one only exists on Windows).
+  const fake = [process.execPath, require('node:path').join(__dirname, 'fake-powershell.js')];
+  const win = new KeySender({ platform: 'win32', psCommand: fake });
+  win.warmup();
+  await win.press('right');
+  await win.press('b');
+  await Promise.all([win.press('left'), win.press('pagedown')]);
+  assert.equal(win.lastError, null);
+  win.stop();
+  ok('windows: helper answers each key press');
+
+  process.env.FAKE_PS = 'die';
+  const winDead = new KeySender({ platform: 'win32', psCommand: fake });
+  await assert.rejects(winDead.press('right'), /\(PowerShell\) berhenti \(kode 1\).*language mode.*minta IT/);
+  assert.equal(winDead.lastError.code, 'win-powershell');
+  assert.doesNotMatch(winDead.lastError.message, /CLIXML|<Objs>/);
+  ok('windows: blocked PowerShell reported, not silently "ok"');
+
+  const winMissing = new KeySender({ platform: 'win32', psCommand: ['definitely-not-powershell-xyz'] });
+  await assert.rejects(winMissing.press('right'), /tidak ditemukan/);
+  ok('windows: missing PowerShell reported');
+  delete process.env.FAKE_PS;
+
   console.log(`\n${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

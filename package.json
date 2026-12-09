@@ -2,17 +2,37 @@
   "name": "slide-clicker",
   "version": "1.0.0",
   "description": "Ubah HP jadi clicker presentasi. Satu perintah, QR langsung muncul, jalan lewat Wi-Fi atau Cloudflare Tunnel.",
-  "keywords": ["presentation", "clicker", "remote", "slides", "keynote", "powerpoint", "google-slides", "cloudflare-tunnel", "qr"],
+  "keywords": [
+    "presentation",
+    "clicker",
+    "remote",
+    "slides",
+    "keynote",
+    "powerpoint",
+    "google-slides",
+    "cloudflare-tunnel",
+    "qr"
+  ],
   "license": "MIT",
-  "author": "Vincent Oktavian <vincentoktavian.id>",
+  "author": "Vincent Oktavian (https://vincentoktavian.id)",
+  "homepage": "https://github.com/VincentOktavian/slide-clicker#readme",
+  "bugs": {
+    "url": "https://github.com/VincentOktavian/slide-clicker/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/slide-clicker.git"
+    "url": "git+https://github.com/VincentOktavian/slide-clicker.git"
   },
   "bin": {
     "slide-clicker": "bin/cli.js"
   },
-  "files": ["bin", "src", "public", "README.md", "LICENSE"],
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=18"
   },

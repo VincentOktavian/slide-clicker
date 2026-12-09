@@ -16,12 +16,14 @@ function lanAddresses() {
     for (const a of list || []) {
       if (a.family !== 'IPv4' && a.family !== 4) continue;
       if (a.internal) continue;
-      if (/^(utun|docker|br-|veth|vmnet|vboxnet|zt|tailscale|awdl|llw)/i.test(name)) continue;
-      out.push(a.address);
+      if (/^(utun|docker|br-|veth(?!ernet)|vmnet|vboxnet|zt|tailscale|awdl|llw)/i.test(name)) continue;
+      // Windows virtual adapters ("vEthernet (WSL)", VirtualBox, VMware) go last, not out:
+      // with a Hyper-V external switch the real Wi-Fi address lives on a vEthernet adapter.
+      out.push({ ip: a.address, virtual: /^(vethernet|virtualbox|vmware)/i.test(name) });
     }
   }
   const rank = (ip) => (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
-  return out.sort((a, b) => rank(a) - rank(b));
+  return out.sort((a, b) => (a.virtual - b.virtual) || (rank(a.ip) - rank(b.ip))).map((x) => x.ip);
 }
 
 function isLocalAdmin(req) {
@@ -30,6 +32,14 @@ function isLocalAdmin(req) {
   if (!LOOPBACK_HOSTS.has(host)) return false;
   const ra = req.socket.remoteAddress || '';
   return ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
+}
+
+// Browsers send Origin on POST; if present it must be this dashboard on a loopback host.
+function sameOrigin(req) {
+  if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return LOOPBACK_HOSTS.has(new URL(origin).hostname.toLowerCase()); } catch (_) { return false; }
 }
 
 function clientId(req) {
@@ -112,7 +122,12 @@ function createServer(ctx) {
           const svg = await QRCode.toString(u, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0E0F1A', light: '#FFFFFF' } });
           return send(res, 200, svg, 'image/svg+xml');
         }
-        if (parts[1] === 'press' && req.method === 'POST' && ACTIONS.has(parts[2])) return send(res, 200, await press(parts[2], 'dashboard', null));
+        if (parts[1] === 'press' && req.method === 'POST' && ACTIONS.has(parts[2])) {
+          // Block other websites open in this laptop's browser from pressing keys (CSRF):
+          // the custom header forces a CORS preflight, which this server never approves.
+          if (req.headers['x-slide-clicker'] !== 'dashboard' || !sameOrigin(req)) return send(res, 403, { ok: false });
+          return send(res, 200, await press(parts[2], 'dashboard', null));
+        }
         return send(res, 404, { ok: false });
       }
 
@@ -138,4 +153,26 @@ function createServer(ctx) {
   return { server, urls, state };
 }
 
-module.exports = { createServer, lanAddresses };
+// Listens on the first free port from `port` upward and resolves with the port actually bound.
+// Each attempt removes its own listeners, so a failed try can never resolve with a stale port.
+function listen(server, port, { host = '0.0.0.0', tries = 15 } = {}) {
+  return new Promise((resolve, reject) => {
+    const attempt = (p, left) => {
+      const onError = (e) => {
+        server.off('listening', onListening);
+        if (e.code === 'EADDRINUSE' && left > 0) attempt(p + 1, left - 1);
+        else reject(e);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        resolve(server.address().port);
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(p, host);
+    };
+    attempt(port, tries);
+  });
+}
+
+module.exports = { createServer, lanAddresses, listen };

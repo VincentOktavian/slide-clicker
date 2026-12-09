@@ -24,11 +24,14 @@ function keyFor(action, scheme) {
 }
 
 class KeySender {
-  constructor({ dryRun = false } = {}) {
+  constructor({ dryRun = false, platform = process.platform, psCommand = ['powershell.exe'] } = {}) {
     this.dryRun = dryRun;
-    this.platform = process.platform;
+    this.platform = platform;
+    this.psCommand = psCommand; // overridable only so tests can fake PowerShell
     this.lastError = null; // { code, message }
     this.ps = null;
+    this.pending = []; // Windows: presses waiting for PowerShell's "ok"
+    this.stopping = false;
   }
 
   describe() {
@@ -49,7 +52,12 @@ class KeySender {
       execFile('osascript', ['-e', `tell application "System Events" to key code ${code}`], { timeout: 4000 }, (err, _o, stderr) => {
         if (!err) { this.lastError = null; return resolve(); }
         const msg = String(stderr || err.message);
-        if (/not allowed|1002|-1719|assistive/i.test(msg)) {
+        if (/-1743|not authori[sz]ed/i.test(msg)) {
+          this.lastError = {
+            code: 'mac-automation',
+            message: 'macOS belum mengizinkan aplikasi terminal ini mengontrol "System Events". Buka System Settings > Privacy & Security > Automation, nyalakan "System Events" di bawah aplikasi terminal yang menjalankan slide-clicker, lalu jalankan ulang.',
+          };
+        } else if (/not allowed|1002|-1719|assistive/i.test(msg)) {
           this.lastError = {
             code: 'mac-accessibility',
             message: 'macOS belum mengizinkan aplikasi terminal ini menekan tombol. Buka System Settings > Privacy & Security > Accessibility, nyalakan aplikasi terminal yang menjalankan slide-clicker (Terminal, iTerm, VS Code, dll), lalu jalankan ulang.',
@@ -62,29 +70,82 @@ class KeySender {
     });
   }
 
+  // Windows: start the PowerShell helper ahead of the first click. Add-Type compiles C#,
+  // which takes 1–3 s, so warming up keeps the first "Berikutnya" instant.
+  warmup() {
+    if (!this.dryRun && this.platform === 'win32') this._startWin();
+  }
+
+  _startWin() {
+    if (this.ps) return;
+    // The script goes in via -EncodedCommand so stdin carries only "<vk> <flags>" lines.
+    // (With `-Command -`, PowerShell itself reads stdin and a multi-line block may never run.)
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -Namespace SC -Name K -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'",
+      'while ($true) {',
+      '  $l = [Console]::In.ReadLine()',
+      '  if ($l -eq $null) { break }',
+      '  $p = $l.Split(" "); $vk = [byte]$p[0]; $f = [uint32]$p[1]',
+      '  [SC.K]::keybd_event($vk, 0, $f, [System.UIntPtr]::Zero)',
+      '  [SC.K]::keybd_event($vk, 0, ($f -bor 2), [System.UIntPtr]::Zero)',
+      '  [Console]::Out.WriteLine("ok"); [Console]::Out.Flush()',
+      '}',
+    ].join('\n');
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const [cmd, ...pre] = this.psCommand;
+    const ps = spawn(cmd, [...pre, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.ps = ps;
+    let out = '';
+    let errText = '';
+    const fail = (message) => {
+      this.lastError = { code: 'win-powershell', message };
+      for (const p of this.pending.splice(0)) { clearTimeout(p.timer); p.reject(new Error(message)); }
+    };
+    ps.stdout.on('data', (d) => {
+      out += d;
+      let i;
+      while ((i = out.indexOf('\n')) >= 0) {
+        const line = out.slice(0, i).trim();
+        out = out.slice(i + 1);
+        if (line !== 'ok') continue;
+        const p = this.pending.shift();
+        if (p) { clearTimeout(p.timer); this.lastError = null; p.resolve(); }
+      }
+    });
+    // PowerShell 5 wraps errors in CLIXML on a redirected stderr; keep only readable text.
+    ps.stderr.on('data', (d) => { errText = (errText + d).slice(-4000); });
+    const readable = () => errText.replace(/#< CLIXML/g, '').replace(/<[^>]+>/g, ' ').replace(/_x000D__x000A_/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+    // Without this, a dead PowerShell (EPIPE on write) would crash the whole server.
+    ps.stdin.on('error', () => {});
+    ps.on('error', (e) => {
+      if (this.ps === ps) this.ps = null;
+      fail(e.code === 'ENOENT' ? 'PowerShell tidak ditemukan. slide-clicker butuh powershell.exe (bawaan Windows 10/11).' : 'PowerShell tidak bisa dijalankan: ' + e.message);
+    });
+    ps.on('exit', (code) => {
+      if (this.ps === ps) this.ps = null;
+      if (this.stopping) return;
+      const why = readable();
+      fail('Penekan tombol Windows (PowerShell) berhenti' + (code != null ? ` (kode ${code})` : '') + (why ? ': ' + why : '.') +
+        (/language mode|ConstrainedLanguage|Add-Type/i.test(why) ? ' Laptop kantor mungkin membatasi PowerShell; coba laptop lain atau minta IT.' : ''));
+    });
+  }
+
   _win(key) {
-    if (!this.ps) {
-      const script = [
-        "$ErrorActionPreference='Stop'",
-        "Add-Type -Namespace SC -Name K -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'",
-        'while ($true) { $l = [Console]::In.ReadLine(); if ($l -eq $null) { break }; $p = $l.Split(" "); $vk = [byte]$p[0]; $f = [uint32]$p[1];',
-        '  [SC.K]::keybd_event($vk, 0, $f, [System.UIntPtr]::Zero); [SC.K]::keybd_event($vk, 0, ($f -bor 2), [System.UIntPtr]::Zero); [Console]::Out.WriteLine("ok") }',
-      ].join('\n');
-      this.ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      this.ps.stdin.write(script + '\n');
-      this.ps.on('exit', () => { this.ps = null; });
-      this.ps.on('error', (e) => { this.lastError = { code: 'win-powershell', message: 'PowerShell tidak bisa dijalankan: ' + e.message }; this.ps = null; });
-    }
-    const vk = WIN[key];
-    const flags = WIN_EXTENDED.has(key) ? 1 : 0;
-    try {
-      this.ps.stdin.write(`${vk} ${flags}\n`);
-      this.lastError = null;
-      return Promise.resolve();
-    } catch (e) {
-      this.lastError = { code: 'win-powershell', message: e.message };
-      return Promise.reject(e);
-    }
+    this._startWin();
+    const ps = this.ps;
+    if (!ps) return Promise.reject(new Error(this.lastError ? this.lastError.message : 'PowerShell tidak jalan.'));
+    return new Promise((resolve, reject) => {
+      const entry = { resolve, reject, timer: null };
+      entry.timer = setTimeout(() => {
+        const i = this.pending.indexOf(entry);
+        if (i >= 0) this.pending.splice(i, 1);
+        this.lastError = { code: 'win-powershell', message: 'PowerShell tidak merespons. Tutup slide-clicker lalu jalankan ulang.' };
+        reject(new Error(this.lastError.message));
+      }, 8000);
+      this.pending.push(entry);
+      ps.stdin.write(`${WIN[key]} ${WIN_EXTENDED.has(key) ? 1 : 0}\n`);
+    });
   }
 
   _linux(key) {
@@ -100,6 +161,7 @@ class KeySender {
   }
 
   stop() {
+    this.stopping = true;
     if (this.ps) { try { this.ps.stdin.end(); this.ps.kill(); } catch (_) {} }
   }
 }

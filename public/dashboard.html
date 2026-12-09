@@ -175,7 +175,7 @@
         n--;
         if (n > 0) { b.textContent = n + '…'; return; }
         clearInterval(iv);
-        fetch('/api/press/' + b.dataset.a, { method: 'POST' }).finally(() => { b.disabled = false; b.textContent = old; });
+        fetch('/api/press/' + b.dataset.a, { method: 'POST', headers: { 'x-slide-clicker': 'dashboard' } }).finally(() => { b.disabled = false; b.textContent = old; });
       }, 1000);
     };
   });
@@ -201,7 +201,7 @@
       if (u.tunnel && u.tunnelStatus === 'ready') setQR(u.tunnel);
       else if (u.tunnelStatus === 'starting') setQR(null, { spin: true, text: 'Menyiapkan tunnel Cloudflare…<br><small>biasanya 5–15 detik</small>' });
       else if (u.tunnelStatus === 'off') setQR(null, { text: 'Tunnel dimatikan (--no-tunnel).<br>Pakai tab Wi-Fi.' });
-      else setQR(null, { text: 'Tunnel gagal: ' + (u.tunnelError || 'tidak diketahui') + '<br><br>Pakai tab Wi-Fi.' });
+      else setQR(null, { text: 'Tunnel gagal: ' + esc(u.tunnelError || 'tidak diketahui') + '<br><br>Pakai tab Wi-Fi.' });
       $('hint').textContent = 'Link internet jalan dari mana saja, termasuk Wi-Fi venue yang memblokir antar perangkat.';
     } else {
       if (u.lan[0]) setQR(u.lan[0]);
@@ -221,7 +221,8 @@
     }
     last = s;
     if (!userPicked && (s.urls.tunnelStatus === 'error' || s.urls.tunnelStatus === 'off') && mode === 'net' && s.urls.lan[0]) selectTab('lan', false);
-    $('ver').textContent = 'v' + s.version + ' · ' + s.keys;
+    // Platform label (macOS / Windows / Linux) is left out on purpose; only flag test mode.
+    $('ver').textContent = 'v' + s.version + (/^dry-run/.test(s.keys) ? ' · mode tes (tombol tidak ditekan)' : '');
     $('phones').textContent = s.phones;
     $('count').textContent = s.count;
     $('scheme').textContent = SCHEME[s.scheme] || s.scheme;

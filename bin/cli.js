@@ -5,7 +5,7 @@ const { execFile, spawn } = require('node:child_process');
 const QRCode = require('qrcode');
 const { KeySender, SCHEMES } = require('../src/keys');
 const { QuickTunnel } = require('../src/tunnel');
-const { createServer } = require('../src/server');
+const { createServer, listen } = require('../src/server');
 const pkg = require('../package.json');
 
 const HELP = `
@@ -13,7 +13,7 @@ slide-clicker ${pkg.version}
 Ubah HP jadi clicker presentasi. Scan QR, tekan tombol, slide pindah.
 
 Pemakaian:
-  npx github:OWNER/slide-clicker [opsi]
+  npx github:VincentOktavian/slide-clicker [opsi]
 
 Opsi:
   --port <n>        Port lokal (default 8765, otomatis cari port kosong)
@@ -44,6 +44,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') o.dryRun = true;
     else { console.error(`Opsi tidak dikenal: ${a}\n${HELP}`); process.exit(2); }
   }
+  if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) { console.error('--port harus angka 1–65535.'); process.exit(2); }
   if (!SCHEMES[o.keys]) { console.error(`--keys harus salah satu dari: ${Object.keys(SCHEMES).join(', ')}`); process.exit(2); }
   if (o.token && !/^[A-Za-z0-9_-]{6,64}$/.test(o.token)) { console.error('--token: 6–64 karakter huruf, angka, - atau _.'); process.exit(2); }
   if (process.env.CI || !process.stdout.isTTY) o.open = o.open && !!process.stdout.isTTY;
@@ -63,23 +64,14 @@ function openBrowser(url) {
   try { spawn(cmd[0], cmd[1], { stdio: 'ignore', detached: true, windowsHide: true }).unref(); } catch (_) {}
 }
 
-function listen(server, port, tries = 15) {
-  return new Promise((resolve, reject) => {
-    const attempt = (p, left) => {
-      server.once('error', (e) => {
-        if (e.code === 'EADDRINUSE' && left > 0) attempt(p + 1, left - 1);
-        else reject(e);
-      });
-      server.listen(p, '0.0.0.0', () => resolve(p));
-    };
-    attempt(port, tries);
-  });
-}
-
 function checkMacPermission(log) {
   if (process.platform !== 'darwin') return;
-  execFile('osascript', ['-e', 'tell application "System Events" to get UI elements enabled'], { timeout: 5000 }, (err, out) => {
-    if (err || String(out).trim() !== 'true') {
+  execFile('osascript', ['-e', 'tell application "System Events" to get UI elements enabled'], { timeout: 5000 }, (err, out, stderr) => {
+    if (err && /-1743|not authori[sz]ed/i.test(String(stderr || err.message))) {
+      log('');
+      log('  ! macOS: izinkan aplikasi terminal ini mengontrol "System Events" di');
+      log('    System Settings > Privacy & Security > Automation, lalu jalankan ulang.');
+    } else if (err || String(out).trim() !== 'true') {
       log('');
       log('  ! macOS: izinkan aplikasi terminal ini di System Settings > Privacy & Security > Accessibility,');
       log('    lalu jalankan ulang. Tanpa izin ini tombol tidak sampai ke slide.');
@@ -99,6 +91,7 @@ async function main() {
     log,
     version: pkg.version,
   };
+  ctx.sender.warmup();
   const { server, urls } = createServer(ctx);
   ctx.port = await listen(server, opt.port);
   const dashboard = `http://localhost:${ctx.port}`;
@@ -109,7 +102,7 @@ async function main() {
   log('');
   log(`  Dashboard (QR besar):  ${dashboard}`);
   if (u.lan[0]) log(`  Wi-Fi yang sama:       ${u.lan[0]}`);
-  checkMacPermission(log);
+  if (!opt.dryRun) checkMacPermission(log);
 
   const announce = async (label, link) => {
     log('');
@@ -119,6 +112,12 @@ async function main() {
     log('  Ctrl+C untuk berhenti.');
     log('SLIDE_CLICKER_READY ' + JSON.stringify({ dashboard, remote: link, lan: u.lan[0] || null, token: ctx.token }));
     log('');
+  };
+  // No link a phone can reach. Still print the ready line so agents waiting on it don't hang.
+  const noLink = () => {
+    log('  Tidak ada link untuk HP: tunnel tidak jalan dan laptop tidak terhubung ke Wi-Fi/LAN.');
+    log('  Sambungkan laptop ke Wi-Fi atau hotspot HP, lalu jalankan ulang.');
+    log('SLIDE_CLICKER_READY ' + JSON.stringify({ dashboard, remote: null, lan: null, token: ctx.token }));
   };
 
   if (opt.tunnel) {
@@ -133,13 +132,14 @@ async function main() {
         done = true;
         log(`  Tunnel gagal: ${t.error}`);
         if (u.lan[0]) await announce('Link HP (Wi-Fi):', u.lan[0]);
+        else noLink();
       }
     });
     t.start();
   } else if (u.lan[0]) {
     await announce('Link HP (Wi-Fi):', u.lan[0]);
   } else {
-    log('  Tidak ada jaringan Wi-Fi/LAN terdeteksi. Jalankan tanpa --no-tunnel.');
+    noLink();
   }
 
   if (opt.open) openBrowser(dashboard);
