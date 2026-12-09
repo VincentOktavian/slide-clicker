@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>slide-clicker</title>
+<style>
+  :root {
+    --bg: #F6F7FB; --card: #FFFFFF; --ink: #0E0F1A; --muted: #5E6283; --line: #E6E8F2;
+    --accent: #4F55E3; --accent-soft: #EEEFFD; --ok: #12A564; --ok-soft: #E3F7EE; --warn: #B87503; --warn-soft: #FFF4DF;
+    --bad: #D63D3D; --bad-soft: #FDECEC; --shadow: 0 1px 2px rgba(14,15,26,.04), 0 12px 32px -18px rgba(14,15,26,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0B0C16; --card: #14162A; --ink: #F1F2FF; --muted: #9A9EC4; --line: #24274A;
+      --accent: #7B80F5; --accent-soft: #1E2150; --ok: #3DD68C; --ok-soft: #10301F; --warn: #FFC163; --warn-soft: #33270F;
+      --bad: #FF7A7A; --bad-soft: #3A1818; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Arial Nova", Arial, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 16px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+  h1 span { color: var(--accent); }
+  .ver { color: var(--muted); font-size: 13px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; box-shadow: var(--shadow); }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 14px; font-weight: 700; }
+  .tabs { display: flex; gap: 6px; background: var(--bg); padding: 4px; border-radius: 14px; margin-bottom: 16px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 9px 10px; border-radius: 10px; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(14,15,26,.1); }
+  .qr { aspect-ratio: 1; width: 100%; border-radius: 16px; background: #fff; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); }
+  .qr img { width: 92%; height: 92%; image-rendering: pixelated; }
+  .qr .wait { color: #5E6283; text-align: center; padding: 24px; font-size: 14px; }
+  .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #E6E8F2; border-top-color: #4F55E3; animation: spin 1s linear infinite; margin: 0 auto 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .link { display: flex; gap: 8px; margin-top: 14px; }
+  .link code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .btn { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 12px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .hint { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: var(--shadow); }
+  .stat b { display: block; font-size: 28px; line-height: 1.1; letter-spacing: -.02em; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  @media (max-width: 520px) { .stats { grid-template-columns: 1fr 1fr; } .stats .stat:last-child { grid-column: span 2; } }
+  .right { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .alert { display: none; border-radius: 16px; padding: 14px 16px; background: var(--bad-soft); color: var(--bad); font-weight: 600; font-size: 14px; }
+  .alert.show { display: block; }
+  .alert p { margin: 4px 0 0; font-weight: 400; color: var(--ink); }
+  .test { display: flex; gap: 8px; flex-wrap: wrap; }
+  ol.steps { margin: 0; padding-left: 20px; }
+  ol.steps li { margin-bottom: 8px; }
+  ol.steps li::marker { color: var(--accent); font-weight: 700; }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .log li { display: grid; grid-template-columns: 72px 112px 1fr auto; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .log li:last-child { border-bottom: 0; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .log .a { font-weight: 700; }
+  .log .v { color: var(--muted); }
+  .log .x { color: var(--bad); font-weight: 600; }
+  .empty { color: var(--muted); font-size: 14px; }
+  details { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+  summary { cursor: pointer; font-weight: 600; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; overflow-x: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 10px 0 0; }
+  .muted { color: var(--muted); }
+  footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>slide<span>·</span>clicker</h1>
+      <div class="ver" id="ver">memuat…</div>
+    </div>
+    <div class="pill" id="phonesPill"><span class="dot"></span><span id="phonesText">Menunggu HP</span></div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Scan dengan kamera HP</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabNet" aria-selected="true">Internet (Cloudflare)</button>
+        <button role="tab" id="tabLan" aria-selected="false">Wi-Fi yang sama</button>
+      </div>
+      <div class="qr" id="qr"><div class="wait"><div class="spinner"></div>Menyiapkan tunnel…</div></div>
+      <div class="link"><code id="link">—</code><button class="btn" id="copy">Salin</button></div>
+      <p class="hint" id="hint">Link internet jalan dari mana saja, termasuk Wi-Fi venue yang memblokir antar perangkat.</p>
+    </section>
+
+    <div class="right">
+      <div class="alert" id="alert"></div>
+
+      <div class="stats">
+        <div class="stat"><b id="phones">0</b><span>HP tersambung</span></div>
+        <div class="stat"><b id="count">0</b><span>klik sejauh ini</span></div>
+        <div class="stat"><b id="scheme">—</b><span id="keys">tombol</span></div>
+      </div>
+
+      <section class="card">
+        <h2>Cara pakai</h2>
+        <ol class="steps">
+          <li>Scan QR dengan kamera HP, buka linknya.</li>
+          <li>Buka slide kamu (Google Slides, Keynote, PowerPoint, Canva, PDF) dan masuk mode <b>Present</b>.</li>
+          <li><b>Klik sekali</b> jendela slide supaya tombol dari HP masuk ke sana, bukan ke browser ini.</li>
+          <li>Tekan <b>Berikutnya →</b> di HP. Selesai.</li>
+        </ol>
+        <details>
+          <summary>Tes dari sini</summary>
+          <p class="hint">Tombol di bawah menekan tombol di laptop ini 2 detik setelah diklik, cukup waktu untuk pindah ke jendela slide.</p>
+          <div class="test">
+            <button class="btn" data-a="prev">← Sebelumnya</button>
+            <button class="btn primary" data-a="next">Berikutnya →</button>
+            <button class="btn" data-a="black">Layar hitam</button>
+          </div>
+        </details>
+        <details>
+          <summary>Pakai webhook (Shortcuts, Garmin, Stream Deck)</summary>
+          <p class="hint">Apa pun yang bisa memanggil URL bisa jadi clicker. GET atau POST ke:</p>
+          <pre id="hooks">—</pre>
+          <p class="hint">Token di URL berganti tiap kali slide-clicker dijalankan. Pakai <code>--token</code> kalau mau tetap.</p>
+        </details>
+      </section>
+
+      <section class="card">
+        <h2>Aktivitas terakhir</h2>
+        <ul class="log" id="log"><li class="empty" style="display:block;border:0">Belum ada klik.</li></ul>
+      </section>
+    </div>
+  </div>
+  <footer>Tutup dengan Ctrl+C di terminal. Halaman ini hanya bisa dibuka dari laptop ini.</footer>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let mode = 'net';
+  let userPicked = false;
+  let shown = '';
+  let last = null;
+  const LABEL = { next: 'Berikutnya', prev: 'Sebelumnya', black: 'Layar hitam', first: 'Awal', last: 'Akhir' };
+  const SCHEME = { arrows: '← →', pagedown: 'PgUp/Dn', space: 'Spasi' };
+
+  function selectTab(m, byUser) {
+    mode = m; if (byUser) userPicked = true;
+    $('tabNet').setAttribute('aria-selected', String(m === 'net'));
+    $('tabLan').setAttribute('aria-selected', String(m === 'lan'));
+    render();
+  }
+  $('tabNet').onclick = () => selectTab('net', true);
+  $('tabLan').onclick = () => selectTab('lan', true);
+
+  $('copy').onclick = async () => {
+    const t = $('link').textContent;
+    if (!t || t === '—') return;
+    try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Tersalin'; setTimeout(() => ($('copy').textContent = 'Salin'), 1400); } catch (_) {}
+  };
+
+  document.querySelectorAll('[data-a]').forEach((b) => {
+    b.onclick = () => {
+      const old = b.textContent;
+      let n = 2;
+      b.disabled = true; b.textContent = n + '…';
+      const iv = setInterval(() => {
+        n--;
+        if (n > 0) { b.textContent = n + '…'; return; }
+        clearInterval(iv);
+        fetch('/api/press/' + b.dataset.a, { method: 'POST' }).finally(() => { b.disabled = false; b.textContent = old; });
+      }, 1000);
+    };
+  });
+
+  function setQR(url, waiting) {
+    if (waiting) {
+      if (shown === 'wait:' + waiting.text) return;
+      shown = 'wait:' + waiting.text;
+      $('qr').innerHTML = '<div class="wait">' + (waiting.spin ? '<div class="spinner"></div>' : '') + waiting.text + '</div>';
+      $('link').textContent = '—';
+      return;
+    }
+    if (shown === url) return;
+    shown = url;
+    $('qr').innerHTML = '<img alt="QR code untuk ' + url.replace(/"/g, '') + '" src="/api/qr?u=' + encodeURIComponent(url) + '">';
+    $('link').textContent = url;
+  }
+
+  function render() {
+    if (!last) return;
+    const u = last.urls;
+    if (mode === 'net') {
+      if (u.tunnel && u.tunnelStatus === 'ready') setQR(u.tunnel);
+      else if (u.tunnelStatus === 'starting') setQR(null, { spin: true, text: 'Menyiapkan tunnel Cloudflare…<br><small>biasanya 5–15 detik</small>' });
+      else if (u.tunnelStatus === 'off') setQR(null, { text: 'Tunnel dimatikan (--no-tunnel).<br>Pakai tab Wi-Fi.' });
+      else setQR(null, { text: 'Tunnel gagal: ' + (u.tunnelError || 'tidak diketahui') + '<br><br>Pakai tab Wi-Fi.' });
+      $('hint').textContent = 'Link internet jalan dari mana saja, termasuk Wi-Fi venue yang memblokir antar perangkat.';
+    } else {
+      if (u.lan[0]) setQR(u.lan[0]);
+      else setQR(null, { text: 'Laptop tidak terhubung ke Wi-Fi/LAN.' });
+      $('hint').textContent = 'HP harus di Wi-Fi yang sama. Kalau tidak bisa dibuka, Wi-Fi-nya memblokir antar perangkat: pakai tab Internet atau hotspot HP.';
+    }
+  }
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  async function tick() {
+    let s;
+    try { s = await (await fetch('/api/state', { cache: 'no-store' })).json(); }
+    catch (_) {
+      $('phonesPill').className = 'pill bad'; $('phonesText').textContent = 'slide-clicker berhenti';
+      return;
+    }
+    last = s;
+    if (!userPicked && (s.urls.tunnelStatus === 'error' || s.urls.tunnelStatus === 'off') && mode === 'net' && s.urls.lan[0]) selectTab('lan', false);
+    $('ver').textContent = 'v' + s.version + ' · ' + s.keys;
+    $('phones').textContent = s.phones;
+    $('count').textContent = s.count;
+    $('scheme').textContent = SCHEME[s.scheme] || s.scheme;
+    $('keys').textContent = 'tombol yang ditekan';
+    const pill = $('phonesPill');
+    if (s.keyError) { pill.className = 'pill bad'; $('phonesText').textContent = 'Perlu izin keyboard'; }
+    else if (s.phones > 0) { pill.className = 'pill ok'; $('phonesText').textContent = s.phones + ' HP tersambung'; }
+    else { pill.className = 'pill warn'; $('phonesText').textContent = 'Menunggu HP'; }
+
+    const a = $('alert');
+    if (s.keyError) { a.innerHTML = 'Tombol belum bisa dikirim ke slide<p>' + esc(s.keyError.message) + '</p>'; a.classList.add('show'); }
+    else a.classList.remove('show');
+
+    const base = (s.urls.tunnel || s.urls.lan[0] || s.urls.local);
+    $('hooks').textContent = ['next', 'prev', 'black', 'first', 'last'].map((x) => base + '/' + x).join('\n');
+
+    if (s.presses.length) {
+      $('log').innerHTML = s.presses.map((p) =>
+        '<li><span class="t">' + new Date(p.t).toTimeString().slice(0, 8) + '</span><span class="a">' + esc(LABEL[p.action] || p.action) +
+        '</span><span class="v">' + esc(p.via) + '</span>' + (p.ok ? '<span></span>' : '<span class="x">gagal</span>') + '</li>').join('');
+    }
+    render();
+  }
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>
